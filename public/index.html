@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tendor</title>
+<style>
+  body { font-family: Arial, sans-serif; margin: 0; background: #0f0f0f; color: #fff; }
+  header { padding: 14px 20px; background: #202020; display: flex; justify-content: space-between; align-items: center; }
+  h1 { margin: 0; color: #ff4d4d; }
+  main { padding: 20px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+  .card { background: #181818; border-radius: 10px; padding: 10px; }
+  video { width: 100%; border-radius: 8px; }
+  input, button { padding: 10px; margin: 4px 0; width: 100%; box-sizing: border-box; }
+  button { background: #ff4d4d; color: #fff; border: none; border-radius: 6px; cursor: pointer; }
+  .box { max-width: 380px; margin: 40px auto; background: #181818; padding: 20px; border-radius: 10px; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Tendor</h1>
+  <div id="navBtns"></div>
+</header>
+
+<main>
+  <!-- Login / Signup -->
+  <div id="authView" class="box">
+    <h2 id="authTitle">Login</h2>
+    <input id="name" placeholder="Name (signup only)" class="hidden">
+    <input id="email" placeholder="Email">
+    <input id="password" type="password" placeholder="Password">
+    <button onclick="authAction()">Continue</button>
+    <p><a href="#" onclick="toggleAuth()" style="color:#aaa">Switch to Login/Signup</a></p>
+    <p id="msg"></p>
+  </div>
+
+  <!-- Feed + Upload -->
+  <div id="appView" class="hidden">
+    <div class="box" style="max-width:100%;margin:0 0 20px 0">
+      <h3>Upload a video (earn ₹1)</h3>
+      <input id="title" placeholder="Video title">
+      <input id="file" type="file" accept="video/*">
+      <button onclick="upload()">Upload</button>
+      <p id="uploadMsg"></p>
+    </div>
+    <h2>Trending</h2>
+    <div id="feed" class="grid"></div>
+
+    <h2>My Earnings</h2>
+    <div id="earnings"></div>
+  </div>
+
+  <!-- Admin Panel -->
+  <div id="adminView" class="hidden">
+    <h2>Admin Panel</h2>
+    <div id="adminStats"></div>
+  </div>
+</main>
+
+<script>
+let token = localStorage.getItem('token');
+let role = localStorage.getItem('role');
+let isLogin = true;
+
+const api = (url, opts = {}) => fetch(url, {
+  ...opts,
+  headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + token,
+             ...(opts.body && !(opts.body instanceof FormData) ? {'Content-Type':'application/json'} : {}) },
+}).then(r => r.json());
+
+function toggleAuth() {
+  isLogin = !isLogin;
+  document.getElementById('authTitle').innerText = isLogin ? 'Login' : 'Signup';
+  document.getElementById('name').classList.toggle('hidden', isLogin);
+}
+
+async function authAction() {
+  const email = document.getElementById('email').value;
+  const password = document.getElementById('password').value;
+  const name = document.getElementById('name').value;
+  const msg = document.getElementById('msg');
+
+  if (!isLogin) {
+    const r = await fetch('/api/signup', { method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ name, email, password }) }).then(r => r.json());
+    msg.innerText = r.error || 'Signup done. Please login.';
+    if (!r.error) toggleAuth();
+    return;
+  }
+
+  const r = await fetch('/api/login', { method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ email, password }) }).then(r => r.json());
+  if (r.error) return msg.innerText = r.error;
+
+  token = r.token; role = r.role;
+  localStorage.setItem('token', token);
+  localStorage.setItem('role', role);
+  start();
+}
+
+function logout() { localStorage.clear(); location.reload(); }
+
+function start() {
+  document.getElementById('authView').classList.add('hidden');
+  document.getElementById('navBtns').innerHTML = `<button onclick="logout()" style="width:auto">Logout</button>`;
+  if (role === 'admin') {
+    document.getElementById('adminView').classList.remove('hidden');
+    loadAdmin();
+  } else {
+    document.getElementById('appView').classList.remove('hidden');
+    loadFeed(); loadEarnings();
+  }
+}
+
+async function upload() {
+  const file = document.getElementById('file').files[0];
+  const title = document.getElementById('title').value;
+  if (!file) return;
+  const fd = new FormData();
+  fd.append('video', file); fd.append('title', title);
+  const r = await api('/api/upload', { method:'POST', body: fd });
+  document.getElementById('uploadMsg').innerText = r.error || 'Uploaded! You earned ₹1';
+  loadFeed(); loadEarnings();
+}
+
+async function loadFeed() {
+  const videos = await api('/api/videos');
+  document.getElementById('feed').innerHTML = videos.map(v => `
+    <div class="card">
+      <video controls preload="metadata" src="${v.url}"
+             onplay="api('/api/videos/${v.id}/view',{method:'POST'})"></video>
+      <h4>${v.title}</h4>
+      <small>${v.views.toLocaleString()} views · by ${v.owner}</small>
+    </div>`).join('');
+}
+
+async function loadEarnings() {
+  const e = await api('/api/earnings');
+  document.getElementById('earnings').innerHTML = `
+    <div class="card"><h3>Balance: ₹${e.balance}</h3>
+    ${e.videos.map(v => `<p>${v.title}: ${v.views.toLocaleString()} views
+      ${v.paid.k100 ? '· ₹5 paid' : ''} ${v.paid.m1 ? '· ₹10 paid' : ''}</p>`).join('')}
+    </div>`;
+}
+
+async function loadAdmin() {
+  const s = await api('/api/admin/stats');
+  document.getElementById('adminStats').innerHTML = `
+    <div class="card">
+      <h3>Total payable: ₹${s.totalPayable}</h3>
+      <h4>Users (${s.users.length})</h4>
+      ${s.users.map(u => `<p>${u.name||''} ${u.email} · ₹${u.balance}</p>`).join('')}
+      <h4>Videos (${s.videos.length})</h4>
+      ${s.videos.map(v => `<p>${v.title} · ${v.owner} · ${v.views} views</p>`).join('')}
+    </div>`;
+}
+
+if (token) start();
+</script>
+</body>
+</html>
